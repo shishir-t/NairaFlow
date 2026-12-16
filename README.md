@@ -31,7 +31,7 @@ Set `NF_SESSION_SECRET` in production to a long random string (defaults to a dev
 
 `fundWalletAction`'s **Bank Transfer** method (`src/lib/actions/wallet.ts`) is wired to Paystack's
 standard Transaction Initialize / Verify REST API (plain `fetch`, no SDK) instead of simulating a
-credit. `ussd` and `cash_agent` remain simulated, unchanged.
+credit. `ussd` and `cash_agent` remain simulated (see "Demo mode" below).
 
 Set these two environment variables to enable it locally (`.env.local`, gitignored):
 
@@ -45,8 +45,7 @@ Webhooks — copy the **Test Secret Key** and **Test Public Key** shown there (P
 so they're easy to tell apart from live keys). **Use test mode keys for all development and demo
 purposes.** Neither key is required to build, typecheck, lint, or run the app — if
 `PAYSTACK_SECRET_KEY` is unset, `initializeTransaction`/`verifyTransaction` return a clear error
-instead of throwing, and bank transfer funding surfaces that error in the UI while `ussd` /
-`cash_agent` keep working as before.
+instead of throwing, and bank transfer funding surfaces that error in the UI.
 
 **Webhook setup:** Paystack confirms payment asynchronously by POSTing to a webhook once the
 transfer completes, rather than on the redirect back to the app. In the Paystack dashboard, set the
@@ -67,10 +66,22 @@ to live keys (`sk_live_...` / `pk_live_...`) means real money moves through the 
 everything in `COMPLIANCE.md` to be sorted first (CBN licensing, AML/CFT program, real NIN
 verification, etc.) — none of that is optional and none of it is done by writing code.
 
+### Demo mode (simulated money)
+
+USSD and cash-agent funding, agent cash-in/cash-out, and NairaRemit move wallet balances without a
+real payment behind them. They are **off by default**. To use them in a demo, set:
+
+```bash
+NF_SIMULATE_MONEY=true
+```
+
+They stay off regardless of that setting when `PAYSTACK_SECRET_KEY` is a live key (`sk_live_...`),
+so demo balances can't mix with real money (`src/lib/simulation.ts`).
+
 ### Database
 
 The app persists to Postgres via [Drizzle ORM](https://orm.drizzle.team) (`src/lib/schema.ts` defines
-the tables, `src/lib/db.ts` is the `readDb()`/`writeDb()` data-access layer). You need a real Postgres
+the tables, `src/lib/db.ts` reads them, `src/lib/ledger.ts` moves money). You need a real Postgres
 instance to run it — this sandbox does not run one for you.
 
 1. Get a Postgres database. For local dev, either run Postgres locally (e.g. `docker run -p 5432:5432
@@ -113,8 +124,8 @@ The app is a stock Next.js 16 App Router project, so it deploys to Vercel with z
      Supabase, Neon, etc.) — the app itself is host-agnostic. Run `npm run db:push` (and
      `npm run db:seed`) against it before first deploy.
    - `PAYSTACK_SECRET_KEY` / `PAYSTACK_PUBLIC_KEY` — required for bank-transfer wallet funding (see
-     "Paystack" above); `ussd` and `cash_agent` funding work without them. Use Paystack's **test**
-     keys until the money flows are verified end-to-end.
+     "Paystack" above). Use Paystack's **test** keys until the money flows are verified end-to-end.
+   - `NF_SIMULATE_MONEY` — optional, demo deployments only (see "Demo mode" above).
 3. Run `npm run db:push` (and `npm run db:seed` for the agent network) against the production
    `DATABASE_URL` before the first deploy, so the tables and seed data exist before traffic hits it.
 
@@ -126,7 +137,8 @@ your Vercel account, which this session doesn't have.
 - `src/app` — routes: marketing landing page, `/signup`, `/login`, and the `/dashboard/*` app
 - `src/lib/actions` — Server Actions for auth, wallet funding, P2P payments, remittances, agent cash in/out, and NairaCard (`card.ts`)
 - `src/lib/schema.ts` — Drizzle ORM table definitions (mirrors `src/lib/types.ts`)
-- `src/lib/db.ts` — Postgres-backed `readDb()`/`writeDb()` data-access layer (via Drizzle)
+- `src/lib/db.ts` — `readDb()`, a read-only snapshot of the Postgres tables (via Drizzle)
+- `src/lib/ledger.ts` — every wallet balance change, as locked SQL transactions
 - `scripts/seed.ts` — seeds the agent network (`npm run db:seed`)
 - `src/lib/fx.ts` — remittance/card-funding corridors and live-quote simulation
 - `src/components/marketing` — landing page sections sourced from the investor deck
@@ -138,4 +150,4 @@ This repo is a working demo, not a production-ready backend. Before wiring in re
 
 - **Rotate `NF_SESSION_SECRET`.** It currently defaults to a dev-only string (`nairaflow-dev-secret-change-me`) in `src/lib/auth.ts` if the env var is unset. Set it to a long random secret in every real environment, and never rely on the default outside local dev.
 - **Move rate limiting to shared storage.** Signup/login rate limiting (`src/lib/rate-limit.ts`) is an in-memory sliding-window limiter keyed by client IP. It resets on every server restart and isn't shared across instances, so it only meaningfully protects a single-instance deployment. Move it to Redis/Upstash (or similar shared storage) before running more than one instance.
-- **Postgres migration: done, but `writeDb()` still isn't safe for concurrent money-moving writes.** `src/lib/db.ts` now persists to Postgres via Drizzle ORM instead of a JSON file (see "Database" above), so data survives restarts and works on serverless hosts like Vercel. However, `writeDb()` still reads the whole DB, mutates it in application code, and writes it all back — there's no row-level locking or `SELECT ... FOR UPDATE` around balance changes, so two concurrent requests against the same wallet can still race (e.g. two simultaneous transfers both reading the same starting balance). Before handling real funds, move balance-changing operations (fund/pay/remit/agent-cash) to targeted, transactional SQL (e.g. `UPDATE wallets SET balance_ngn = balance_ngn - $1 WHERE user_id = $2 AND balance_ngn >= $1`) instead of read-whole-DB/mutate-in-JS/write-whole-DB.
+- **Replace `readDb()` with targeted queries.** Balance changes are locked SQL transactions (`src/lib/ledger.ts`), but pages and lookups still load every table into memory via `readDb()`, which won't scale past a small number of users.

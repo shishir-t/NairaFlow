@@ -40,6 +40,9 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# old JSON-file database (may contain user data)
+/.data/
+
 # claude code agent worktrees
 /.claude/
 

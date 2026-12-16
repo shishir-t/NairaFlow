@@ -38,6 +38,7 @@ export const transactions = pgTable("transactions", {
   feeNgn: integer("fee_ngn"),
   status: text("status").notNull(),
   createdAt: text("created_at").notNull(),
+  paystackReference: text("paystack_reference").unique(),
   merchant: text("merchant"),
 });
 

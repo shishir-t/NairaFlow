@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { readDb, writeDb } from "@/lib/db";
+import { readDb } from "@/lib/db";
+import { runLedger, settlePaystackFunding } from "@/lib/ledger";
 import { verifyWebhookSignature, verifyTransaction } from "@/lib/paystack";
 
 /**
@@ -11,8 +12,8 @@ import { verifyWebhookSignature, verifyTransaction } from "@/lib/paystack";
  *
  * On a verified `charge.success` event, this looks up the pending
  * transaction created in `fundWalletAction` (by its `paystackReference`)
- * and credits the wallet — mirroring the crediting logic that the simulated
- * `ussd` / `cash_agent` methods still do inline.
+ * and credits the wallet via `settlePaystackFunding`, which is safe to run
+ * more than once for the same payment.
  */
 export async function POST(req: NextRequest) {
   const rawBody = await req.text();
@@ -56,19 +57,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: verification.error }, { status: 422 });
   }
 
-  const wallet = db.wallets.find((w) => w.userId === txn.userId);
-  if (!wallet) {
-    return NextResponse.json({ error: "Wallet not found" }, { status: 404 });
+  // Credits the amount Paystack verified, in case it differs from the
+  // initiated amount for any reason (e.g. the customer paid a rounded amount).
+  const result = await runLedger((tx) =>
+    settlePaystackFunding(tx, reference, verification.amountNgn)
+  );
+  if (result.error) {
+    return NextResponse.json({ error: result.error }, { status: 404 });
   }
-
-  wallet.balanceNgn += verification.amountNgn;
-  txn.status = "completed";
-  // Reconcile in case Paystack's verified amount differs from the initiated
-  // amount for any reason (e.g. the customer paid a rounded amount).
-  txn.amountNgn = verification.amountNgn;
-  txn.note = `Confirmed via Paystack webhook (ref: ${reference})`;
-
-  await writeDb(db);
 
   return NextResponse.json({ received: true });
 }

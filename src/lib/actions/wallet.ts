@@ -2,15 +2,26 @@
 
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
-import { readDb, writeDb, genId } from "@/lib/db";
-import { getSessionUserId, getCurrentUser } from "@/lib/auth";
-import { isDuplicateTransaction } from "@/lib/replay-guard";
+import { genId } from "@/lib/db";
+import { getCurrentUser } from "@/lib/auth";
+import {
+  assertNotDuplicate,
+  creditWallet,
+  lockWallets,
+  recordTransaction,
+  runLedger,
+} from "@/lib/ledger";
 import { initializeTransaction } from "@/lib/paystack";
+import { isSimulatedMoneyEnabled, SIMULATION_OFF_MESSAGE } from "@/lib/simulation";
 import type { FormState } from "@/lib/actions/state";
 
 const fundSchema = z.object({
   method: z.enum(["bank_transfer", "ussd", "cash_agent"]),
-  amount: z.coerce.number().positive("Enter an amount above ₦0").max(5_000_000, "Amount too large"),
+  amount: z.coerce
+    .number()
+    .int("Enter a whole naira amount")
+    .positive("Enter an amount above ₦0")
+    .max(5_000_000, "Amount too large"),
 });
 
 const methodLabels: Record<string, string> = {
@@ -20,8 +31,8 @@ const methodLabels: Record<string, string> = {
 };
 
 export async function fundWalletAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const userId = await getSessionUserId();
-  if (!userId) return { error: "You must be signed in" };
+  const user = await getCurrentUser();
+  if (!user) return { error: "You must be signed in" };
 
   const parsed = fundSchema.safeParse({
     method: formData.get("method"),
@@ -30,57 +41,55 @@ export async function fundWalletAction(_prev: FormState, formData: FormData): Pr
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input" };
 
   const { method, amount } = parsed.data;
-  const db = await readDb();
-  const wallet = db.wallets.find((w) => w.userId === userId);
-  if (!wallet) return { error: "Wallet not found" };
-
-  if (isDuplicateTransaction(db, userId, "fund", amount)) {
-    return { error: "Duplicate request detected. Please wait a moment before trying again." };
-  }
 
   if (method === "bank_transfer") {
     // Real money path: hand off to Paystack instead of crediting directly.
     // The wallet is only credited once the `charge.success` webhook fires
     // (see src/app/api/paystack/webhook/route.ts) and verifies the payment.
-    const user = await getCurrentUser();
-    if (!user) return { error: "You must be signed in" };
+    const check = await runLedger((tx) => assertNotDuplicate(tx, user.id, "fund", amount));
+    if (check.error) return { error: check.error };
 
-    const reference = genId("ps");
-    const result = await initializeTransaction({
+    const init = await initializeTransaction({
       email: user.email,
       amountNgn: amount,
-      reference,
+      reference: genId("ps"),
     });
-    if ("error" in result) return { error: result.error };
+    if ("error" in init) return { error: init.error };
 
-    db.transactions.unshift({
-      id: genId("txn"),
-      userId,
-      type: "fund",
-      amountNgn: amount,
-      method: methodLabels[method],
-      status: "pending",
-      createdAt: new Date().toISOString(),
-      paystackReference: result.reference,
-    });
-    await writeDb(db);
+    const pending = await runLedger((tx) =>
+      recordTransaction(tx, {
+        userId: user.id,
+        type: "fund",
+        amountNgn: amount,
+        method: methodLabels[method],
+        status: "pending",
+        paystackReference: init.reference,
+      })
+    );
+    if (pending.error) return { error: pending.error };
+
     revalidatePath("/dashboard");
     revalidatePath("/dashboard/wallet");
 
-    return { redirectUrl: result.authorizationUrl };
+    return { redirectUrl: init.authorizationUrl };
   }
 
-  wallet.balanceNgn += amount;
-  db.transactions.unshift({
-    id: genId("txn"),
-    userId,
-    type: "fund",
-    amountNgn: amount,
-    method: methodLabels[method],
-    status: "completed",
-    createdAt: new Date().toISOString(),
+  if (!isSimulatedMoneyEnabled()) return { error: SIMULATION_OFF_MESSAGE };
+
+  const result = await runLedger(async (tx) => {
+    await lockWallets(tx, [user.id]);
+    await assertNotDuplicate(tx, user.id, "fund", amount);
+    await creditWallet(tx, user.id, amount);
+    await recordTransaction(tx, {
+      userId: user.id,
+      type: "fund",
+      amountNgn: amount,
+      method: methodLabels[method],
+      status: "completed",
+    });
   });
-  await writeDb(db);
+  if (result.error) return { error: result.error };
+
   revalidatePath("/dashboard");
   revalidatePath("/dashboard/wallet");
   // TODO(notifications): wire to email/SMS provider here — send a funding

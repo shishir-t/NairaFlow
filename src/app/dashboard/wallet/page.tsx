@@ -3,6 +3,7 @@ import { readDb } from "@/lib/db";
 import { PageHeader } from "@/components/dashboard/PageHeader";
 import { TransactionList } from "@/components/dashboard/TransactionList";
 import { formatNgn } from "@/lib/format";
+import { isSimulatedMoneyEnabled } from "@/lib/simulation";
 import { FundWalletForm } from "@/components/dashboard/FundWalletForm";
 
 export default async function WalletPage() {
@@ -26,7 +27,7 @@ export default async function WalletPage() {
             <p className="text-xs text-neutral-400">Current balance</p>
             <p className="mt-1 text-2xl font-bold text-white">{formatNgn(wallet?.balanceNgn ?? 0)}</p>
           </div>
-          <FundWalletForm />
+          <FundWalletForm simulatedMoney={isSimulatedMoneyEnabled()} />
         </div>
       </div>
     </div>

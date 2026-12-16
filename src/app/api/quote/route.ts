@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getQuoteRate, CORRIDORS, type Corridor } from "@/lib/fx";
+import { signQuote } from "@/lib/fx-quote";
 
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("corridor") as Corridor | null;
@@ -8,5 +9,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unsupported corridor" }, { status: 400 });
   }
   const rate = getQuoteRate(code);
-  return NextResponse.json({ corridor: code, rate, quotedAt: new Date().toISOString() });
+  const token = await signQuote(code, rate);
+  return NextResponse.json({ corridor: code, rate, token, quotedAt: new Date().toISOString() });
 }
