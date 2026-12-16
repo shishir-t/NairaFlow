@@ -12,9 +12,10 @@ const methods = [
   { value: "cash_agent", label: "Cash Agent", desc: "Deposit cash at any NairaFlow agent" },
 ];
 
-export function FundWalletForm() {
+export function FundWalletForm({ simulatedMoney }: { simulatedMoney: boolean }) {
   const [state, formAction] = useNfForm(fundWalletAction);
   const [method, setMethod] = useState("bank_transfer");
+  const available = simulatedMoney ? methods : methods.filter((m) => m.value === "bank_transfer");
 
   // Bank transfer funding hands off to Paystack's hosted checkout — when the
   // action reports a redirectUrl, send the browser there.
@@ -29,7 +30,7 @@ export function FundWalletForm() {
       <h3 className="text-sm font-semibold text-white">Fund your wallet</h3>
 
       <div className="mt-4 space-y-2">
-        {methods.map((m) => (
+        {available.map((m) => (
           <label
             key={m.value}
             className={clsx(

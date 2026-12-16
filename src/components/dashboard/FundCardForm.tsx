@@ -12,6 +12,7 @@ export function FundCardForm() {
   const [state, formAction] = useNfForm(fundCardAction);
   const [amount, setAmount] = useState("50000");
   const [rate, setRate] = useState<number | null>(null);
+  const [quoteToken, setQuoteToken] = useState("");
   const [loadingRate, setLoadingRate] = useState(false);
 
   async function fetchQuote() {
@@ -20,6 +21,7 @@ export function FundCardForm() {
       const res = await fetch("/api/quote?corridor=USD");
       const data = await res.json();
       setRate(data.rate);
+      setQuoteToken(data.token);
     } finally {
       setLoadingRate(false);
     }
@@ -44,7 +46,7 @@ export function FundCardForm() {
       <h3 className="text-sm font-semibold text-white">Fund NairaCard</h3>
       <p className="mt-1 text-xs text-neutral-500">Move Naira from your wallet into USD card balance.</p>
 
-      <input type="hidden" name="lockedRate" value={rate ?? ""} />
+      <input type="hidden" name="quoteToken" value={quoteToken} />
 
       <label className="mt-4 block">
         <span className="text-sm font-medium text-neutral-300">Amount from wallet (₦)</span>

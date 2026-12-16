@@ -21,6 +21,7 @@ export function RemitForm() {
   const [corridor, setCorridor] = useState("GBP");
   const [amount, setAmount] = useState("100");
   const [rate, setRate] = useState<number | null>(null);
+  const [quoteToken, setQuoteToken] = useState("");
   const [loadingRate, setLoadingRate] = useState(false);
 
   async function fetchQuote(code: string) {
@@ -29,6 +30,7 @@ export function RemitForm() {
       const res = await fetch(`/api/quote?corridor=${code}`);
       const data = await res.json();
       setRate(data.rate);
+      setQuoteToken(data.token);
     } finally {
       setLoadingRate(false);
     }
@@ -70,7 +72,7 @@ export function RemitForm() {
         ))}
       </div>
       <input type="hidden" name="corridor" value={corridor} />
-      <input type="hidden" name="lockedRate" value={rate ?? ""} />
+      <input type="hidden" name="quoteToken" value={quoteToken} />
 
       <label className="mt-4 block">
         <span className="text-sm font-medium text-neutral-300">You send ({corridor})</span>

@@ -3,7 +3,9 @@
 import { redirect } from "next/navigation";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { readDb, writeDb, genId } from "@/lib/db";
+import { readDb, genId } from "@/lib/db";
+import { users, wallets } from "@/lib/schema";
+import { LedgerError, runLedger } from "@/lib/ledger";
 import { createSession, destroySession } from "@/lib/auth";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import type { FormState } from "@/lib/actions/state";
@@ -52,18 +54,28 @@ export async function signupAction(_prev: FormState, formData: FormData): Promis
   const passwordHash = await bcrypt.hash(password, 10);
   const userId = genId("usr");
 
-  db.users.push({
-    id: userId,
-    fullName,
-    email,
-    phone,
-    nin,
-    passwordHash,
-    kycTier: 1,
-    createdAt: new Date().toISOString(),
+  const result = await runLedger(async (tx) => {
+    const created = await tx
+      .insert(users)
+      .values({
+        id: userId,
+        fullName,
+        email,
+        phone,
+        nin,
+        passwordHash,
+        kycTier: 1,
+        createdAt: new Date().toISOString(),
+      })
+      .onConflictDoNothing()
+      .returning({ id: users.id });
+    // Someone else took the email or phone between the checks above and here.
+    if (created.length === 0) {
+      throw new LedgerError("An account with this email or phone number already exists");
+    }
+    await tx.insert(wallets).values({ userId, balanceNgn: 0 });
   });
-  db.wallets.push({ userId, balanceNgn: 0 });
-  await writeDb(db);
+  if (result.error) return { error: result.error };
 
   await createSession(userId);
   redirect("/dashboard");

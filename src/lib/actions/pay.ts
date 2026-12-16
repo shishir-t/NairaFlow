@@ -2,9 +2,9 @@
 
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
-import { readDb, writeDb, genId } from "@/lib/db";
+import { readDb } from "@/lib/db";
 import { getSessionUserId } from "@/lib/auth";
-import { isDuplicateTransaction } from "@/lib/replay-guard";
+import { runLedger, transferP2p } from "@/lib/ledger";
 import type { FormState } from "@/lib/actions/state";
 
 const FLAT_FEE_NGN = 50;
@@ -15,7 +15,11 @@ const paySchema = z.object({
     .string()
     .trim()
     .regex(/^0[789][01]\d{8}$/, "Enter a valid Nigerian phone number"),
-  amount: z.coerce.number().positive("Enter an amount above ₦0").max(2_000_000, "Amount too large"),
+  amount: z.coerce
+    .number()
+    .int("Enter a whole naira amount")
+    .positive("Enter an amount above ₦0")
+    .max(2_000_000, "Amount too large"),
   note: z.string().trim().max(140).optional(),
 });
 
@@ -43,46 +47,12 @@ export async function sendPayAction(_prev: FormState, formData: FormData): Promi
   }
 
   const fee = amount > FEE_THRESHOLD_NGN ? FLAT_FEE_NGN : 0;
-  const totalDebit = amount + fee;
 
-  const senderWallet = db.wallets.find((w) => w.userId === userId);
-  const recipientWallet = db.wallets.find((w) => w.userId === recipient.id);
-  if (!senderWallet || !recipientWallet) return { error: "Wallet not found" };
-  if (senderWallet.balanceNgn < totalDebit) return { error: "Insufficient balance" };
+  const result = await runLedger((tx) =>
+    transferP2p(tx, { sender, recipient, amountNgn: amount, feeNgn: fee, note })
+  );
+  if (result.error) return { error: result.error };
 
-  if (isDuplicateTransaction(db, userId, "p2p_send", amount)) {
-    return { error: "Duplicate request detected. Please wait a moment before trying again." };
-  }
-
-  senderWallet.balanceNgn -= totalDebit;
-  recipientWallet.balanceNgn += amount;
-
-  const now = new Date().toISOString();
-  db.transactions.unshift({
-    id: genId("txn"),
-    userId,
-    type: "p2p_send",
-    amountNgn: amount,
-    feeNgn: fee,
-    counterpartyName: recipient.fullName,
-    counterpartyPhone: recipient.phone,
-    note,
-    status: "completed",
-    createdAt: now,
-  });
-  db.transactions.unshift({
-    id: genId("txn"),
-    userId: recipient.id,
-    type: "p2p_receive",
-    amountNgn: amount,
-    counterpartyName: sender.fullName,
-    counterpartyPhone: sender.phone,
-    note,
-    status: "completed",
-    createdAt: now,
-  });
-
-  await writeDb(db);
   revalidatePath("/dashboard");
   revalidatePath("/dashboard/pay");
   // TODO(notifications): wire to email/SMS provider here — notify both the
