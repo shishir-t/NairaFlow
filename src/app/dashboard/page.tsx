@@ -27,7 +27,7 @@ export default async function DashboardOverview() {
         <p className="text-sm text-neutral-300">NairaWallet balance</p>
         <p className="mt-2 text-4xl font-bold text-white">{formatNgn(wallet?.balanceNgn ?? 0)}</p>
         <p className="mt-1 text-xs text-neutral-400">
-          Tier {user?.kycTier} KYC · NIN verified · Account {user?.phone}
+          Tier {user?.kycTier} KYC · NIN not yet verified · Account {user?.phone}
         </p>
       </div>
 
